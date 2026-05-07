@@ -1,0 +1,860 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>MedDispenser — Sistema Inteligente</title>
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"/>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Syne','sans-serif'], mono: ['DM Mono','monospace'] },
+          keyframes: {
+            'slide-down':  { from:{ opacity:'0', transform:'translateY(-12px)' }, to:{ opacity:'1', transform:'translateY(0)' } },
+            'fade-in':     { from:{ opacity:'0' }, to:{ opacity:'1' } },
+            'pop-in':      { '0%':{ opacity:'0', transform:'scale(0.85)' }, '70%':{ transform:'scale(1.04)' }, '100%':{ opacity:'1', transform:'scale(1)' } },
+            'draw-check':  { from:{ strokeDashoffset:'80' }, to:{ strokeDashoffset:'0' } },
+            'pulse-glow':  { '0%,100%':{ boxShadow:'0 0 0 0 var(--glow)' }, '50%':{ boxShadow:'0 0 0 14px transparent' } },
+            'banner-in':   { from:{ opacity:'0', transform:'translateX(110%)' }, to:{ opacity:'1', transform:'translateX(0)' } },
+            'spin-dash':   { to:{ strokeDashoffset:'-280' } },
+            'ring':        { '0%':{ transform:'scale(1)', opacity:'.7' }, '100%':{ transform:'scale(2)', opacity:'0' } },
+            'scan':        { '0%':{ top:'0%' }, '50%':{ top:'92%' }, '100%':{ top:'0%' } },
+          },
+          animation: {
+            'slide-down':  'slide-down .35s cubic-bezier(.16,1,.3,1)',
+            'fade-in':     'fade-in .3s ease',
+            'pop-in':      'pop-in .4s cubic-bezier(.16,1,.3,1)',
+            'draw-check':  'draw-check .45s cubic-bezier(.16,1,.3,1) forwards',
+            'pulse-glow':  'pulse-glow 1.5s ease-in-out infinite',
+            'ring':        'ring 1.4s ease-out infinite',
+            'scan':        'scan 2.5s ease-in-out infinite',
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    :root {
+      --glow: rgba(245,158,11,0.4);
+      --c: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body { font-family: 'Syne', sans-serif; background: #050810; color: #e2e8f0; min-height: 100vh; }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar { width: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 99px; }
+
+    /* State card dynamic */
+    .state-card {
+      border: 1.5px solid var(--s-border, rgba(100,116,139,.25));
+      background: var(--s-bg, rgba(100,116,139,.05));
+      box-shadow: 0 0 60px 0 var(--s-glow, transparent);
+      transition: border-color .6s, background .6s, box-shadow .6s;
+    }
+    .state-icon-wrap {
+      background: var(--s-icon-bg, rgba(100,116,139,.15));
+      color: var(--s-color, #94a3b8);
+      transition: background .5s, color .5s;
+    }
+
+    /* Animated ring behind state icon */
+    .ring-anim::before {
+      content:'';
+      position:absolute;
+      inset:-6px;
+      border-radius:9999px;
+      border: 2px solid var(--s-color, #94a3b8);
+      animation: ring 1.4s ease-out infinite;
+      opacity: 0;
+    }
+    .is-alert .ring-anim::before { opacity: 1; }
+
+    /* Progress bar */
+    .prog-fill {
+      transition: width 1s cubic-bezier(.16,1,.3,1), background-color .5s;
+      height: 100%;
+      border-radius: 99px;
+    }
+
+    /* Spinner on confirm btn */
+    .btn-spinner { display: none; }
+    .loading .btn-spinner { display: inline-block; }
+    .loading .btn-label  { display: none; }
+
+    /* Success overlay */
+    #successOverlay {
+      pointer-events: none;
+      transition: opacity .3s;
+    }
+    #checkPath {
+      stroke-dasharray: 80;
+      stroke-dashoffset: 80;
+    }
+    #checkPath.go { animation: draw-check .45s cubic-bezier(.16,1,.3,1) .05s forwards; }
+
+    /* Alert banner */
+    #alertBanner {
+      transition: opacity .4s, transform .4s;
+    }
+
+    /* Table */
+    tbody tr:hover { background: rgba(255,255,255,.03); }
+
+    /* Pill badge */
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 10px;
+      border-radius: 99px;
+      font-size: .72rem;
+      font-weight: 600;
+      letter-spacing: .03em;
+    }
+    .pill-green { background: rgba(16,185,129,.15); color: #34d399; }
+    .pill-red   { background: rgba(239,68,68,.13);  color: #f87171; }
+    .pill-amber { background: rgba(245,158,11,.12); color: #fbbf24; }
+
+    /* Select */
+    select { appearance: none; }
+
+    /* Notification permission btn */
+    #notifBtn:disabled { opacity: .4; }
+  </style>
+</head>
+
+<body>
+
+<!-- ═══════════════════  ALERT BANNER (top-right slide)  ═══════════════════ -->
+<div id="alertBanner"
+  class="fixed top-4 right-4 z-50 flex items-start gap-3 p-4 rounded-2xl max-w-xs
+         bg-red-950 border border-red-700 shadow-2xl opacity-0 translate-x-full pointer-events-none">
+  <i class="fa-solid fa-bell-ring text-red-400 text-lg mt-0.5 animate-bounce"></i>
+  <div>
+    <p class="font-bold text-red-200 text-sm" id="bannerTitle">¡Hora de tu medicamento!</p>
+    <p class="text-red-300 text-xs mt-0.5" id="bannerBody">Confirma o descarta la toma.</p>
+  </div>
+  <button onclick="hideBanner()" class="ml-auto text-red-500 hover:text-red-300 text-sm"><i class="fa-solid fa-xmark"></i></button>
+</div>
+
+<!-- ═══════════════════  SUCCESS OVERLAY  ═══════════════════ -->
+<div id="successOverlay"
+  class="fixed inset-0 z-40 flex items-center justify-center opacity-0"
+  style="background:rgba(5,8,16,.6);backdrop-filter:blur(4px)">
+  <div class="bg-slate-900 border border-emerald-700/50 rounded-3xl p-10 flex flex-col items-center gap-4 shadow-2xl animate-pop-in">
+    <svg width="72" height="72" viewBox="0 0 72 72" fill="none">
+      <circle cx="36" cy="36" r="34" stroke="rgba(16,185,129,.2)" stroke-width="3"/>
+      <circle cx="36" cy="36" r="34" stroke="#10b981" stroke-width="3" stroke-dasharray="214" stroke-dashoffset="214"
+              id="circleProgress" style="transition:stroke-dashoffset .6s ease;transform:rotate(-90deg);transform-origin:50% 50%"/>
+      <path id="checkPath" d="M22 36 L32 46 L50 26" stroke="#10b981" stroke-width="3.5"
+            stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </svg>
+    <p class="text-emerald-300 font-bold text-lg">¡Toma registrada!</p>
+    <p class="text-slate-400 text-sm" id="successMsg">Dosis confirmada exitosamente.</p>
+  </div>
+</div>
+
+<!-- ═══════════════════  HEADER  ═══════════════════ -->
+<header class="border-b border-slate-800/60 bg-slate-950/70 backdrop-blur-md sticky top-0 z-30">
+  <div class="max-w-6xl mx-auto px-5 py-3.5 flex items-center justify-between">
+    <div class="flex items-center gap-3">
+      <div class="w-8 h-8 rounded-xl bg-blue-600 flex items-center justify-center text-sm text-white shadow-lg shadow-blue-600/30">
+        <i class="fa-solid fa-capsules"></i>
+      </div>
+      <span class="font-bold text-white tracking-tight">MedDispenser</span>
+    </div>
+    <div class="flex items-center gap-2.5">
+      <!-- Notification permission -->
+      <button id="notifBtn" onclick="requestNotifPermission()"
+        class="text-xs flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-800 border border-slate-700
+               text-slate-400 hover:text-slate-200 hover:border-slate-600 transition-all">
+        <i class="fa-regular fa-bell"></i><span id="notifBtnText">Activar alertas</span>
+      </button>
+      <!-- Connection -->
+      <div id="connBadge" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-800 text-xs font-medium">
+        <span id="connDot" class="w-1.5 h-1.5 rounded-full bg-slate-500 animate-pulse"></span>
+        <span id="connText">Conectando</span>
+      </div>
+      <!-- Clock -->
+      <div class="font-mono text-xs text-slate-400 bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-full hidden sm:block"
+           id="clock">--:--:--</div>
+    </div>
+  </div>
+</header>
+
+<main class="max-w-6xl mx-auto px-4 sm:px-6 py-7 space-y-6">
+
+  <!-- ═══════════════════  STATE CARD  ═══════════════════ -->
+  <div id="stateCard" class="state-card rounded-2xl p-6 animate-slide-down">
+    <div class="flex flex-col sm:flex-row sm:items-center gap-5">
+
+      <!-- Icon -->
+      <div class="relative flex-shrink-0" id="ringWrap">
+        <div id="stateIconWrap"
+          class="state-icon-wrap ring-anim w-16 h-16 rounded-2xl flex items-center justify-center text-2xl relative">
+          <i id="stateIcon" class="fa-solid fa-clock"></i>
+        </div>
+      </div>
+
+      <!-- Text -->
+      <div class="flex-1">
+        <p class="text-xs font-semibold text-slate-600 uppercase tracking-widest mb-1">Estado del Sistema</p>
+        <h2 id="stateLabel" class="text-3xl font-extrabold tracking-tight text-white leading-none">En Espera</h2>
+        <p id="stateDesc" class="text-slate-400 mt-1.5 text-sm leading-snug">
+          Programa una dosis para comenzar el seguimiento.
+        </p>
+      </div>
+
+      <!-- Right meta -->
+      <div class="flex flex-col items-end gap-2 flex-shrink-0">
+        <div class="flex items-center gap-1.5">
+          <span class="relative inline-flex h-2.5 w-2.5">
+            <span id="livePulse" class="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
+            <span id="liveDot"   class="relative inline-flex rounded-full h-2.5 w-2.5 bg-blue-500"></span>
+          </span>
+          <span class="text-xs font-mono text-slate-500">LIVE</span>
+        </div>
+        <div class="text-right">
+          <p class="text-xs text-slate-600">Próxima dosis</p>
+          <p id="nextDoseTime" class="font-mono text-sm text-slate-300">—</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Progress bar -->
+    <div class="mt-5">
+      <div class="flex justify-between text-xs text-slate-600 mb-1.5">
+        <span>Progreso hacia la dosis</span>
+        <span id="progPct" class="font-mono">0%</span>
+      </div>
+      <div class="h-1.5 bg-slate-800 rounded-full overflow-hidden">
+        <div id="progBar" class="prog-fill bg-blue-500" style="width:0%"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════  MAIN GRID  ═══════════════════ -->
+  <div class="grid grid-cols-1 lg:grid-cols-5 gap-6">
+
+    <!-- LEFT: Controls -->
+    <div class="lg:col-span-3 space-y-5">
+
+      <!-- Info mini-cards -->
+      <div class="grid grid-cols-2 gap-3">
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <p class="text-xs text-slate-600 uppercase tracking-wide mb-2 flex items-center gap-1.5">
+            <i class="fa-solid fa-pills text-slate-700"></i> Medicamento
+          </p>
+          <p id="medDisplay" class="font-bold text-white text-sm">No programado</p>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <p class="text-xs text-slate-600 uppercase tracking-wide mb-2 flex items-center gap-1.5">
+            <i class="fa-solid fa-warehouse text-slate-700"></i> Stock
+          </p>
+          <div id="stockBadge" class="pill pill-green"><i class="fa-solid fa-check-circle text-xs"></i> Disponible</div>
+        </div>
+      </div>
+
+      <!-- Schedule form -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+        <h3 class="font-bold text-white mb-4 flex items-center gap-2 text-sm">
+          <i class="fa-regular fa-calendar-plus text-blue-400"></i> Programar Dosis
+        </h3>
+        <div class="grid grid-cols-2 gap-3 mb-4">
+          <div>
+            <label class="text-xs text-slate-500 uppercase tracking-wide block mb-1.5">Hora</label>
+            <input type="time" id="horaDosis" value="08:00"
+              class="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-3 py-2.5 text-sm font-mono
+                     focus:outline-none focus:ring-2 focus:ring-blue-500 hover:border-slate-600 transition-all"/>
+          </div>
+          <div>
+            <label class="text-xs text-slate-500 uppercase tracking-wide block mb-1.5">Medicamento</label>
+            <div class="relative">
+              <select id="medicamento"
+                class="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-3 py-2.5 text-sm
+                       focus:outline-none focus:ring-2 focus:ring-blue-500 hover:border-slate-600 transition-all cursor-pointer">
+                <option>Paracetamol</option>
+                <option>Ibuprofeno</option>
+                <option>Amoxicilina</option>
+                <option>Omeprazol</option>
+                <option>Metformina</option>
+                <option>Losartan</option>
+                <option>Atorvastatina</option>
+              </select>
+              <i class="fa-solid fa-chevron-down absolute right-3 top-1/2 -translate-y-1/2 text-slate-600 text-xs pointer-events-none"></i>
+            </div>
+          </div>
+        </div>
+        <button id="btnProgramar" onclick="doAction('programar')"
+          class="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95
+                 text-white font-bold text-sm transition-all hover:shadow-lg hover:shadow-blue-600/25
+                 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2">
+          <i class="fa-solid fa-floppy-disk"></i> Guardar
+        </button>
+      </div>
+
+      <!-- Action buttons -->
+      <div class="grid grid-cols-3 gap-3">
+
+        <!-- Confirm -->
+        <div>
+          <button id="btnEntregar" onclick="doAction('entregar')"
+            class="w-full py-4 rounded-xl bg-emerald-700 hover:bg-emerald-600 active:scale-95
+                   text-white font-bold text-sm transition-all
+                   hover:shadow-lg hover:shadow-emerald-700/30
+                   disabled:opacity-40 disabled:cursor-not-allowed
+                   flex flex-col items-center gap-1.5 relative overflow-hidden">
+            <span class="btn-label flex flex-col items-center gap-1.5">
+              <i class="fa-solid fa-circle-check text-xl"></i>
+              Confirmar Toma
+            </span>
+            <span class="btn-spinner">
+              <svg class="animate-spin h-5 w-5 text-white" viewBox="0 0 24 24" fill="none">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"/>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+              </svg>
+            </span>
+          </button>
+        </div>
+
+        <!-- Skip -->
+        <button id="btnOmitir" onclick="doAction('omitir')"
+          class="py-4 rounded-xl bg-slate-800 hover:bg-amber-900/50 border border-slate-700 hover:border-amber-700
+                 text-slate-300 hover:text-amber-300 font-bold text-sm transition-all active:scale-95
+                 disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center gap-1.5">
+          <i class="fa-solid fa-forward text-xl"></i>
+          Omitir
+        </button>
+
+        <!-- Restock -->
+        <button id="btnReabastecer" onclick="doAction('reabastecer')"
+          class="py-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 hover:border-slate-600
+                 text-slate-300 font-bold text-sm transition-all active:scale-95
+                 disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center gap-1.5">
+          <i class="fa-solid fa-boxes-stacked text-xl"></i>
+          Reabastecer
+        </button>
+      </div>
+    </div>
+
+    <!-- RIGHT: Session log -->
+    <div class="lg:col-span-2">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl h-full flex flex-col">
+        <div class="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+          <h3 class="font-bold text-white text-sm flex items-center gap-2">
+            <i class="fa-solid fa-wave-square text-slate-500"></i> Actividad
+          </h3>
+          <span id="sessionCount" class="text-xs text-slate-600 font-mono">0 eventos</span>
+        </div>
+        <div id="sessionLog" class="flex-1 overflow-y-auto p-4 space-y-1.5 max-h-72">
+          <p class="text-slate-700 text-xs text-center py-6">Sin actividad aún…</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════  PERSISTENT HISTORY TABLE  ═══════════════════ -->
+  <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+    <div class="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+      <h3 class="font-bold text-white text-sm flex items-center gap-2">
+        <i class="fa-solid fa-table-list text-slate-500"></i> Historial de Tomas
+        <span class="pill pill-amber ml-1">SQLite</span>
+      </h3>
+      <button onclick="loadHistory()" class="text-xs text-slate-500 hover:text-slate-300 transition-colors flex items-center gap-1">
+        <i class="fa-solid fa-rotate-right"></i> Actualizar
+      </button>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead>
+          <tr class="border-b border-slate-800 text-xs text-slate-600 uppercase tracking-wider">
+            <th class="text-left px-5 py-3">Fecha</th>
+            <th class="text-left px-5 py-3">Hora</th>
+            <th class="text-left px-5 py-3">Medicamento</th>
+            <th class="text-left px-5 py-3">Resultado</th>
+          </tr>
+        </thead>
+        <tbody id="historyBody">
+          <tr>
+            <td colspan="4" class="px-5 py-8 text-center text-slate-700 text-xs">
+              <i class="fa-regular fa-database mr-2"></i>Sin registros aún
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</main>
+
+<!-- ═══════════════════  TOAST  ═══════════════════ -->
+<div id="toast"
+  class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 opacity-0 translate-y-3 pointer-events-none
+         flex items-center gap-3 px-5 py-3.5 rounded-2xl shadow-2xl min-w-56 max-w-sm backdrop-blur-md transition-all duration-300">
+  <i id="toastIcon" class="fa-solid fa-circle-check text-lg flex-shrink-0"></i>
+  <span id="toastMsg" class="text-sm font-semibold"></span>
+</div>
+
+
+<script>
+/* ═══════════════════════════════════════════════════════════════════════════
+   CONFIG
+═══════════════════════════════════════════════════════════════════════════ */
+const API = 'http://localhost:5000/api';
+let prevState   = null;
+let isRequesting = false;
+let scheduledHM  = null;   // "HH:MM"
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   STATE MAP
+═══════════════════════════════════════════════════════════════════════════ */
+const SMAP = {
+  Esperando: {
+    label:'En Espera', icon:'fa-clock',
+    desc:'Sistema en modo espera. Programe una dosis para comenzar.',
+    color:'#3b82f6', iconBg:'rgba(59,130,246,.12)', glow:'rgba(59,130,246,.12)',
+    border:'rgba(59,130,246,.22)', bg:'rgba(59,130,246,.05)',
+    bar:'#3b82f6', live:'bg-blue-500', ping:'bg-blue-400',
+  },
+  Programado: {
+    label:'Programado', icon:'fa-calendar-check',
+    desc:'Dosis programada. El sistema cambiará a Alerta a la hora indicada.',
+    color:'#f59e0b', iconBg:'rgba(245,158,11,.12)', glow:'rgba(245,158,11,.15)',
+    border:'rgba(245,158,11,.28)', bg:'rgba(245,158,11,.05)',
+    bar:'#f59e0b', live:'bg-amber-400', ping:'bg-amber-300',
+  },
+  Alerta: {
+    label:'¡Alerta!', icon:'fa-bell-ring',
+    desc:'Es la hora de tu medicamento. Confirma o descarta la toma.',
+    color:'#ef4444', iconBg:'rgba(239,68,68,.14)', glow:'rgba(239,68,68,.2)',
+    border:'rgba(239,68,68,.35)', bg:'rgba(239,68,68,.06)',
+    bar:'#ef4444', live:'bg-red-500', ping:'bg-red-400',
+  },
+  Alerta_Falta_Dosis: {
+    label:'Sin Stock', icon:'fa-triangle-exclamation',
+    desc:'No hay medicamento disponible. Reabastezca el sistema.',
+    color:'#ef4444', iconBg:'rgba(239,68,68,.14)', glow:'rgba(239,68,68,.15)',
+    border:'rgba(239,68,68,.28)', bg:'rgba(239,68,68,.05)',
+    bar:'#ef4444', live:'bg-red-500', ping:'bg-red-400',
+  },
+};
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   CLOCK
+═══════════════════════════════════════════════════════════════════════════ */
+function tickClock() {
+  document.getElementById('clock').textContent =
+    new Date().toLocaleTimeString('es-MX', { hour:'2-digit', minute:'2-digit', second:'2-digit' });
+}
+setInterval(tickClock, 1000); tickClock();
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   PROGRESS BAR
+═══════════════════════════════════════════════════════════════════════════ */
+function updateProgress() {
+  const bar  = document.getElementById('progBar');
+  const pct  = document.getElementById('progPct');
+  const next = document.getElementById('nextDoseTime');
+  if (!scheduledHM) {
+    bar.style.width = '0%'; pct.textContent = '0%'; next.textContent = '—'; return;
+  }
+  next.textContent = scheduledHM;
+  const now = new Date();
+  const [h, m] = scheduledHM.split(':').map(Number);
+  let target = new Date(now); target.setHours(h, m, 0, 0);
+  if (target <= now) target.setDate(target.getDate() + 1);
+  const msLeft  = target - now;
+  const msDay   = 86400000;
+  const elapsed = msDay - msLeft;
+  const p = Math.min(100, Math.max(0, (elapsed / msDay) * 100));
+  bar.style.width = p.toFixed(1) + '%';
+  pct.textContent = p.toFixed(0) + '%';
+}
+setInterval(updateProgress, 15000);
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   CONNECTION BADGE
+═══════════════════════════════════════════════════════════════════════════ */
+function setConn(ok) {
+  document.getElementById('connDot').className =
+    ok ? 'w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block'
+       : 'w-1.5 h-1.5 rounded-full bg-red-400 inline-block animate-pulse';
+  document.getElementById('connText').textContent = ok ? 'Conectado' : 'Sin conexión';
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   TOAST
+═══════════════════════════════════════════════════════════════════════════ */
+let _toastT;
+function toast(msg, type='info') {
+  const el  = document.getElementById('toast');
+  const ico = document.getElementById('toastIcon');
+  const txt = document.getElementById('toastMsg');
+  const map = {
+    success: { cls:'bg-emerald-950 border border-emerald-800 text-emerald-100', icon:'fa-circle-check text-emerald-400' },
+    error:   { cls:'bg-red-950 border border-red-800 text-red-100',             icon:'fa-circle-xmark text-red-400' },
+    info:    { cls:'bg-slate-800 border border-slate-700 text-slate-100',        icon:'fa-circle-info text-blue-400' },
+    warning: { cls:'bg-amber-950 border border-amber-800 text-amber-100',        icon:'fa-triangle-exclamation text-amber-400' },
+  };
+  const c = map[type] || map.info;
+  el.className = `fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-5 py-3.5
+                  rounded-2xl shadow-2xl min-w-56 max-w-sm backdrop-blur-md transition-all duration-300 ${c.cls}`;
+  ico.className = `fa-solid text-lg flex-shrink-0 ${c.icon}`;
+  txt.textContent = msg;
+  el.style.opacity = '1';
+  el.style.transform = 'translateX(-50%) translateY(0)';
+  el.style.pointerEvents = 'auto';
+  clearTimeout(_toastT);
+  _toastT = setTimeout(() => {
+    el.style.opacity = '0';
+    el.style.transform = 'translateX(-50%) translateY(8px)';
+    el.style.pointerEvents = 'none';
+  }, 4500);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   ALERT BANNER
+═══════════════════════════════════════════════════════════════════════════ */
+let bannerVisible = false;
+function showBanner(title, body) {
+  if (bannerVisible) return;
+  bannerVisible = true;
+  const b = document.getElementById('alertBanner');
+  document.getElementById('bannerTitle').textContent = title;
+  document.getElementById('bannerBody').textContent  = body;
+  b.style.opacity   = '1';
+  b.style.transform = 'translateX(0)';
+  b.style.pointerEvents = 'auto';
+}
+function hideBanner() {
+  bannerVisible = false;
+  const b = document.getElementById('alertBanner');
+  b.style.opacity   = '0';
+  b.style.transform = 'translateX(110%)';
+  b.style.pointerEvents = 'none';
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   SOUND — Web Audio API beep
+═══════════════════════════════════════════════════════════════════════════ */
+function playAlert() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [0, 250, 500].forEach(delay => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.connect(g); g.connect(ctx.destination);
+      o.type = 'sine'; o.frequency.value = 880;
+      g.gain.setValueAtTime(0, ctx.currentTime + delay / 1000);
+      g.gain.linearRampToValueAtTime(0.18, ctx.currentTime + delay / 1000 + 0.05);
+      g.gain.linearRampToValueAtTime(0,    ctx.currentTime + delay / 1000 + 0.25);
+      o.start(ctx.currentTime + delay / 1000);
+      o.stop(ctx.currentTime  + delay / 1000 + 0.3);
+    });
+  } catch(e) {}
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   BROWSER NOTIFICATIONS
+═══════════════════════════════════════════════════════════════════════════ */
+function requestNotifPermission() {
+  if (!('Notification' in window)) { toast('Tu navegador no soporta notificaciones.','warning'); return; }
+  Notification.requestPermission().then(p => {
+    const btn = document.getElementById('notifBtn');
+    const txt = document.getElementById('notifBtnText');
+    if (p === 'granted') {
+      txt.textContent = 'Alertas activas'; btn.disabled = true;
+      toast('Notificaciones activadas ✓','success');
+    } else {
+      toast('Permiso denegado. Actívalas en la config. del navegador.','warning');
+    }
+  });
+}
+function sendBrowserNotif(title, body) {
+  if (Notification.permission === 'granted') {
+    new Notification(title, { body, icon:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">💊</text></svg>' });
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   SUCCESS ANIMATION
+═══════════════════════════════════════════════════════════════════════════ */
+function showSuccess(msg = 'Dosis confirmada exitosamente.') {
+  document.getElementById('successMsg').textContent = msg;
+  const overlay = document.getElementById('successOverlay');
+  const circle  = document.getElementById('circleProgress');
+  const check   = document.getElementById('checkPath');
+  check.classList.remove('go');
+  circle.style.strokeDashoffset = '214';
+  overlay.style.opacity = '1';
+  overlay.style.pointerEvents = 'auto';
+  // Animate circle
+  requestAnimationFrame(() => {
+    circle.style.transition = 'stroke-dashoffset .6s ease';
+    circle.style.strokeDashoffset = '0';
+    check.classList.add('go');
+  });
+  setTimeout(() => {
+    overlay.style.opacity = '0';
+    overlay.style.pointerEvents = 'none';
+  }, 2200);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   UPDATE UI
+═══════════════════════════════════════════════════════════════════════════ */
+function applyState(data) {
+  const key = data.estado || 'Esperando';
+  const s   = SMAP[key] || SMAP.Esperando;
+
+  // Card
+  const card = document.getElementById('stateCard');
+  card.style.setProperty('--s-border', s.border);
+  card.style.setProperty('--s-bg',     s.bg);
+  card.style.setProperty('--s-glow',   s.glow);
+
+  // Icon wrap
+  const wrap = document.getElementById('stateIconWrap');
+  wrap.style.background = s.iconBg;
+  wrap.style.color      = s.color;
+  document.getElementById('stateIcon').className = `fa-solid ${s.icon}`;
+
+  // Alert ring
+  if (key === 'Alerta') {
+    document.getElementById('stateCard').classList.add('is-alert');
+    wrap.style.setProperty('--s-color', s.color);
+  } else {
+    document.getElementById('stateCard').classList.remove('is-alert');
+  }
+
+  // Live dot
+  document.getElementById('liveDot').className  = `relative inline-flex rounded-full h-2.5 w-2.5 ${s.live}`;
+  document.getElementById('livePulse').className = `animate-ping absolute inline-flex h-full w-full rounded-full ${s.ping} opacity-75`;
+
+  // Labels
+  document.getElementById('stateLabel').textContent = s.label;
+  document.getElementById('stateDesc').textContent  = s.desc;
+
+  // Progress bar color
+  document.getElementById('progBar').style.background = s.bar;
+
+  // Schedule info
+  if (data.dosis_programada) {
+    scheduledHM = data.dosis_programada.hora;
+    document.getElementById('medDisplay').textContent =
+      `${data.dosis_programada.medicamento} · ${data.dosis_programada.hora}`;
+  } else {
+    scheduledHM = null;
+    document.getElementById('medDisplay').textContent = 'No programado';
+  }
+  updateProgress();
+
+  // Stock badge
+  const sb = document.getElementById('stockBadge');
+  if (data.medicamento_disponible) {
+    sb.className = 'pill pill-green';
+    sb.innerHTML = '<i class="fa-solid fa-check-circle text-xs"></i> Disponible';
+  } else {
+    sb.className = 'pill pill-red';
+    sb.innerHTML = '<i class="fa-solid fa-circle-xmark text-xs"></i> Sin stock';
+  }
+
+  // Alert-state specific UX
+  if (key === 'Alerta' && prevState !== 'Alerta') {
+    playAlert();
+    showBanner('¡Hora de tu medicamento!',
+      data.dosis_programada
+        ? `${data.dosis_programada.medicamento} a las ${data.dosis_programada.hora}`
+        : 'Confirma o descarta la toma.');
+    sendBrowserNotif('MedDispenser — ¡Hora de tu dosis!',
+      data.dosis_programada
+        ? `Toma de ${data.dosis_programada.medicamento} a las ${data.dosis_programada.hora}`
+        : 'Confirma tu toma.');
+    // Pulse glow on confirm button
+    document.getElementById('btnEntregar').style.animation = 'pulse-glow 1.5s ease-in-out infinite';
+    document.getElementById('btnEntregar').style.setProperty('--glow','rgba(16,185,129,.4)');
+  }
+  if (key !== 'Alerta') {
+    document.getElementById('btnEntregar').style.animation = '';
+    hideBanner();
+  }
+
+  // Session log
+  if (data.historial && data.historial.length) {
+    renderSessionLog(data.historial);
+  }
+
+  prevState = key;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   SESSION LOG (in-memory)
+═══════════════════════════════════════════════════════════════════════════ */
+const SC = { Esperando:'bg-blue-500', Programado:'bg-amber-400', Alerta:'bg-red-500', Alerta_Falta_Dosis:'bg-red-600' };
+let _lastLogLen = 0;
+function renderSessionLog(historial) {
+  if (historial.length === _lastLogLen) return;
+  _lastLogLen = historial.length;
+  document.getElementById('sessionCount').textContent = historial.length + ' eventos';
+  const items = [...historial].reverse().map((item, i) => {
+    const ts  = new Date(item.timestamp).toLocaleTimeString('es-MX', { hour:'2-digit', minute:'2-digit', second:'2-digit' });
+    const st  = item.estado_nuevo || item.resultado?.estado || '';
+    const msg = item.mensaje || item.resultado?.mensaje || item.resultado?.error || '—';
+    const dot = SC[st] || 'bg-slate-500';
+    return `<div class="flex items-start gap-2.5 ${i===0?'animate-slide-down':''}">
+      <span class="w-1.5 h-1.5 rounded-full ${dot} flex-shrink-0 mt-1.5"></span>
+      <div>
+        <p class="text-slate-300 text-xs leading-snug">${msg}</p>
+        <p class="text-slate-700 font-mono text-xs mt-0.5">${ts}${st?' · '+st:''}</p>
+      </div>
+    </div>`;
+  }).join('');
+  document.getElementById('sessionLog').innerHTML = items || '<p class="text-slate-700 text-xs text-center py-6">Sin actividad aún…</p>';
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   PERSISTENT HISTORY TABLE
+═══════════════════════════════════════════════════════════════════════════ */
+async function loadHistory() {
+  try {
+    const res  = await fetch(`${API}/historial?limit=30`, { signal: AbortSignal.timeout(5000) });
+    const data = await res.json();
+    renderHistoryTable(data.historial || []);
+  } catch(e) {}
+}
+function renderHistoryTable(rows) {
+  const body = document.getElementById('historyBody');
+  if (!rows.length) {
+    body.innerHTML = `<tr><td colspan="4" class="px-5 py-8 text-center text-slate-700 text-xs">
+      <i class="fa-regular fa-database mr-2"></i>Sin registros aún</td></tr>`;
+    return;
+  }
+  body.innerHTML = rows.map(r => {
+    const pill = r.resultado === 'Entregado'
+      ? '<span class="pill pill-green"><i class="fa-solid fa-check text-xs"></i> Entregado</span>'
+      : '<span class="pill pill-red"><i class="fa-solid fa-xmark text-xs"></i> Omitido</span>';
+    return `<tr class="border-b border-slate-800/60 transition-colors">
+      <td class="px-5 py-3 text-slate-400 font-mono text-xs">${r.fecha}</td>
+      <td class="px-5 py-3 text-slate-300 font-mono text-xs">${r.hora}</td>
+      <td class="px-5 py-3 text-slate-200 text-sm font-semibold">${r.medicamento}</td>
+      <td class="px-5 py-3">${pill}</td>
+    </tr>`;
+  }).join('');
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   API WRAPPER
+═══════════════════════════════════════════════════════════════════════════ */
+function lockAll(){ ['btnProgramar','btnEntregar','btnOmitir','btnReabastecer'].forEach(id=>{ const b=document.getElementById(id); if(b) b.disabled=true; }); }
+function unlockAll(){ ['btnProgramar','btnEntregar','btnOmitir','btnReabastecer'].forEach(id=>{ const b=document.getElementById(id); if(b) b.disabled=false; }); }
+
+async function apiFetch(url, opts={}) {
+  if (isRequesting) return null;
+  isRequesting = true; lockAll();
+  try {
+    const res  = await fetch(url, { ...opts, signal: AbortSignal.timeout(8000) });
+    const data = await res.json();
+    setConn(true);
+    return { ok: res.ok, data };
+  } catch(e) {
+    setConn(false);
+    const msg = e.name === 'TimeoutError'
+      ? 'Tiempo de espera agotado. ¿Está Flask corriendo?'
+      : 'Sin conexión con el servidor (localhost:5000)';
+    toast(msg, 'error');
+    return null;
+  } finally {
+    isRequesting = false; unlockAll();
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   ACTIONS
+═══════════════════════════════════════════════════════════════════════════ */
+async function doAction(action) {
+  let res, body = {};
+
+  if (action === 'programar') {
+    const hora = document.getElementById('horaDosis').value;
+    const med  = document.getElementById('medicamento').value;
+    if (!hora) { toast('Selecciona una hora válida.','warning'); return; }
+    body = { hora, medicamento: med };
+  }
+
+  // Show spinner on confirm
+  if (action === 'entregar') {
+    document.getElementById('btnEntregar').classList.add('loading');
+  }
+
+  const endpoints = {
+    programar:   [`${API}/programar`,   { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) }],
+    entregar:    [`${API}/entregar`,    { method:'POST', headers:{'Content-Type':'application/json'} }],
+    omitir:      [`${API}/omitir`,      { method:'POST', headers:{'Content-Type':'application/json'} }],
+    reabastecer: [`${API}/reabastecer`, { method:'POST', headers:{'Content-Type':'application/json'} }],
+  };
+
+  const [url, opts] = endpoints[action];
+  res = await apiFetch(url, opts);
+
+  document.getElementById('btnEntregar').classList.remove('loading');
+
+  if (!res) return;
+
+  if (res.ok && !res.data.error) {
+    const msg = res.data.mensaje || 'Acción completada.';
+    if (action === 'entregar') {
+      showSuccess(msg);
+    } else {
+      toast(msg, 'success');
+    }
+    await refreshState();
+    if (action === 'entregar' || action === 'omitir') await loadHistory();
+  } else {
+    toast(res.data.error || 'No se pudo completar la acción.', 'error');
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   POLLING
+═══════════════════════════════════════════════════════════════════════════ */
+async function refreshState() {
+  const res = await apiFetch(`${API}/estado`);
+  if (res && res.ok) applyState(res.data);
+}
+
+async function silentPoll() {
+  if (isRequesting) return;
+  try {
+    const res  = await fetch(`${API}/estado`, { signal: AbortSignal.timeout(5000) });
+    const data = await res.json();
+    setConn(true);
+    applyState(data);
+  } catch { setConn(false); }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   INIT
+═══════════════════════════════════════════════════════════════════════════ */
+document.addEventListener('DOMContentLoaded', async () => {
+  // Check existing notification permission
+  if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    document.getElementById('notifBtnText').textContent = 'Alertas activas';
+    document.getElementById('notifBtn').disabled = true;
+  }
+
+  await refreshState();
+  await loadHistory();
+
+  setInterval(silentPoll, 5000);     // state
+  setInterval(loadHistory, 30000);   // history table
+  setInterval(updateProgress, 30000); // progress bar
+});
+</script>
+</body>
+</html>
